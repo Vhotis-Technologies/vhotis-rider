@@ -1,0 +1,65 @@
+services:
+  vhotis_rider_server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./server/vhotis_rider:/app
+      - ./server/static:/app/staticfiles
+    command: python manage.py runserver 0.0.0.0:8000
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=production
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://shared_redis:6379/0
+      - REDIS_URL=redis://shared_redis:6379/0
+    networks:
+      - vhotis_network
+
+  celery_worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=production
+      - CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://shared_redis:6379/0
+      - SHARED_REDIS_URL=redis://shared_redis:6379/0
+    volumes:
+      - ./server/vhotis_rider:/app
+    user: "2000:2000"
+    command: celery -A vhotis_rider worker --loglevel=info -Q rider_tasks
+    networks:
+      - vhotis_network
+
+  rabbitmq_consumer:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=production
+      - SHARED_REDIS_URL=redis://shared_redis:6379/0
+    volumes:
+      - ./server/vhotis_rider:/app
+    command: python manage.py start_rabbitmq_consumer
+    depends_on:
+      - vhotis_rider_server
+    networks:
+      - vhotis_network
+
+networks:
+  vhotis_network:
+    external: true

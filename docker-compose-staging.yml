@@ -1,0 +1,98 @@
+# Rider — staging. docker compose -f docker-compose-staging.yml up -d --build
+# Requires: docker network create vhotis_network
+# Start main staging first so staging_rabbitmq and staging_shared_redis exist on vhotis_network.
+
+services:
+  rider_staging_postgres:
+    image: postgres:15-alpine
+    env_file:
+      - .env.staging
+    volumes:
+      - rider_staging_pgdata:/var/lib/postgresql/data
+    networks:
+      - vhotis_network
+    ports:
+      - "5436:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rider_staging_server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8101:8000"
+    volumes:
+      - ./server/vhotis_rider:/app
+      - rider_staging_static:/app/staticfiles
+    command: python manage.py runserver 0.0.0.0:8000
+    env_file:
+      - .env.staging
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=staging
+      - CELERY_BROKER_URL=amqp://guest:guest@staging_rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://staging_shared_redis:6379/0
+      - REDIS_URL=redis://staging_shared_redis:6379/0
+    depends_on:
+      rider_staging_postgres:
+        condition: service_healthy
+    networks:
+      - vhotis_network
+
+  rider_staging_celery_worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.staging
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=staging
+      - CELERY_BROKER_URL=amqp://guest:guest@staging_rabbitmq:5672//
+      - CELERY_RESULT_BACKEND=redis://staging_shared_redis:6379/0
+      - SHARED_REDIS_URL=redis://staging_shared_redis:6379/0
+    volumes:
+      - ./server/vhotis_rider:/app
+    user: "2000:2000"
+    command: celery -A vhotis_rider worker --loglevel=info -Q rider_tasks
+    depends_on:
+      rider_staging_postgres:
+        condition: service_healthy
+    networks:
+      - vhotis_network
+
+  rider_staging_rabbitmq_consumer:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.staging
+    environment:
+      - TZ=Europe/London
+      - VHOTIS_ENV=staging
+      - SHARED_REDIS_URL=redis://staging_shared_redis:6379/0
+    volumes:
+      - ./server/vhotis_rider:/app
+    command: python manage.py start_rabbitmq_consumer
+    depends_on:
+      rider_staging_postgres:
+        condition: service_healthy
+      rider_staging_server:
+        condition: service_started
+    networks:
+      - vhotis_network
+
+volumes:
+  rider_staging_pgdata:
+  rider_staging_static:
+
+networks:
+  vhotis_network:
+    external: true
