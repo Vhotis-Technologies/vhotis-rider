@@ -1,0 +1,25 @@
+{
+  "name": "Vhotis Rider",
+  "user": "ubuntu",
+  "install": "bash .cursor/install.sh",
+  "start": "bash .cursor/start.sh",
+  "terminals": [
+    {
+      "name": "django-server",
+      "command": "cd server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && python manage.py runserver 0.0.0.0:8000"
+    },
+    {
+      "name": "celery-worker",
+      "command": "cd server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && celery -A vhotis_rider worker --loglevel=info -Q rider_tasks"
+    },
+    {
+      "name": "rabbitmq-consumer",
+      "command": "cd server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && python manage.py start_rabbitmq_consumer"
+    },
+    {
+      "name": "expo-web",
+      "command": "cd vhotis-logistics && npx expo start --web --port 8081"
+    }
+  ],
+  "ports": [8000, 8081]
+}
