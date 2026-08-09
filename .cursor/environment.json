@@ -1,0 +1,25 @@
+{
+  "name": "Vhotis Rider",
+  "user": "ubuntu",
+  "install": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"; bash .cursor/install.sh",
+  "start": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"; bash .cursor/start.sh",
+  "terminals": [
+    {
+      "name": "django-server",
+      "command": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"/server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && python manage.py runserver 0.0.0.0:8000"
+    },
+    {
+      "name": "celery-worker",
+      "command": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"/server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && celery -A vhotis_rider worker --loglevel=info -Q rider_tasks"
+    },
+    {
+      "name": "rabbitmq-consumer",
+      "command": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"/server && . .venv/bin/activate && set -a && . ./.env && set +a && cd vhotis_rider && python manage.py start_rabbitmq_consumer"
+    },
+    {
+      "name": "expo-web",
+      "command": "d=/agent/repos/vhotis-rider; [ -d \"$d\" ] || d=vhotis-rider; [ -d \"$d\" ] || d=.; cd \"$d\"/vhotis-logistics && npx expo start --web --port 8081"
+    }
+  ],
+  "ports": [8000, 8081]
+}

@@ -21,6 +21,13 @@ DEBUG = os.getenv('DEBUG') == 'True'
 ALLOWED_HOSTS = [os.getenv('ALLOWED_HOSTS'),'035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']  
 CORS_ALLOW_ORIGINS = [BASE_URL, 'https://035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']
 
+# Local development only: allow the Expo web dev server (e.g. http://localhost:8081)
+# to call this API from the browser. Guarded by DEBUG so staging/production
+# (which run with DEBUG unset/False) are unaffected.
+if DEBUG:
+    CORS_ALLOW_ALL_ORIGINS = True
+    CORS_ALLOW_CREDENTIALS = True
+
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
