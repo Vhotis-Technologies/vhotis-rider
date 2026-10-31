@@ -134,12 +134,16 @@ def process_new_order(message):
         # Send immediate confirmation to main app with timestamp
         try:
             publisher = RabbitMQPublisher()
-            publisher.publish_order_received_confirmation(
+            if publisher.publish_order_received_confirmation(
                 main_app_order_id=main_app_order_id,
                 rider_app_order_id=str(order.id),
-                status='searching_rider'
-            )
-            logger.info(f"Sent confirmation to main app for order {main_app_order_id}")
+                status='searching_rider',
+            ):
+                logger.info(f"Sent confirmation to main app for order {main_app_order_id}")
+            else:
+                logger.warning(
+                    f"Failed to publish order received confirmation for {main_app_order_id}"
+                )
         except Exception as e:
             logger.warning(f"Failed to send confirmation to main app: {str(e)}")
             # Don't fail the task if confirmation fails
@@ -281,15 +285,22 @@ def find_and_assign_rider(self, order_id):
             # Send rider assignment notification to main app
             try:
                 publisher = RabbitMQPublisher()
-                publisher.publish_rider_assigned(
+                if publisher.publish_rider_assigned(
                     main_app_order_id=order.main_app_order_id,
                     rider_id=rider.id,
                     rider_name=rider.user.full_name,
                     assigned_at=order.assigned_at.isoformat(),
                     rider_phone=getattr(rider.user, 'phone', None) or '',
                     distance_meters=distance,
-                )
-                logger.info(f"Sent rider assignment notification to main app for order {order.main_app_order_id}")
+                ):
+                    logger.info(
+                        f"Sent rider assignment notification to main app "
+                        f"for order {order.main_app_order_id}"
+                    )
+                else:
+                    logger.warning(
+                        f"Failed to publish rider_assigned for order {order.main_app_order_id}"
+                    )
             except Exception as e:
                 logger.warning(f"Failed to send rider assignment to main app: {str(e)}")
                 # Don't fail the task if notification fails

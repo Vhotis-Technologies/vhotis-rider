@@ -161,6 +161,12 @@ class AvailabilityLocationView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        """Store this online rider's latest point. No order id is required.
+
+        The phone calls this about every 15 seconds while status is online,
+        including during a delivery. ``register_rider_availability`` refreshes
+        the ops snapshot and, when the rider has moved, the presence stream.
+        """
         try:
             latitude = request.data.get('latitude')
             longitude = request.data.get('longitude')
@@ -191,6 +197,7 @@ class AvailabilityLocationView(APIView):
                 str(rider.id),
                 float(latitude),
                 float(longitude),
+                name=rider.user.full_name,
             )
             if success:
                 rider.update_location(float(latitude), float(longitude))

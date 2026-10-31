@@ -11,7 +11,6 @@ import { useLoginMutation } from "@/app/store/apis/authApi";
 import { useAlertContext } from "./AlertContext";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import * as Notifications from "expo-notifications";
 
 import {
   loginFailure,
@@ -40,9 +39,7 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
   const [rememberMe, setRememberMe] = useState(false);
 
   /**
-   * First check if the user is authenticated when the page mounts.
-   * If they are, update the redux store with the user data and route to appropriate screen.
-   * If they are not, set the isAuthenticated state to false.
+   * Restore tokens from SecureStore on mount (same pattern as main vhotis-app).
    */
   useEffect(() => {
     const fetchData = async () => {
@@ -50,7 +47,6 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
       const storedAccess = await SecureStore.getItemAsync("access");
       const storedRefresh = await SecureStore.getItemAsync("refresh");
 
-      // Check if the user is authenticated.
       if (storedUser && storedAccess && storedRefresh) {
         const userData = JSON.parse(storedUser);
         dispatch(
@@ -71,7 +67,6 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
           );
         }
 
-        // Since the user is now validated, route based on approval/verification status
         if (!userData.is_approved) {
           router.replace("/main/screens/PendingApprovalScreen");
         } else if (!userData.is_verified) {
@@ -90,11 +85,6 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
     fetchData();
   }, [!isAuthenticated]);
 
-  /**
-   * Handle the users login state. This method will take the users email and password, and send it to the server.
-   * If the login is successful, the user will be redirected to the appropriate page based on their approval status.
-   * If the login is unsuccessful, the user will be alerted with an error message.
-   */
   const onLogin = useCallback(async () => {
     if (!loginFormData?.email || !loginFormData?.password) {
       dispatch(loginFailure("Please fill in all required fields"));
@@ -108,7 +98,7 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
       return;
     }
 
-    dispatch(loginStart()); // Start the loading state.
+    dispatch(loginStart());
 
     try {
       const response = await login({
@@ -116,9 +106,7 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
         password: loginFormData.password,
       }).unwrap();
 
-      // Route the user to the appropriate page based on the user's approval status.
       if (response.user || response.access || response.refresh) {
-        // If remember me is checked, save to secure storage
         if (rememberMe) {
           await saveAuthDataToStorage(
             response.user,
@@ -135,7 +123,6 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
           })
         );
 
-        // Route based on approval/verification status
         if (!response.user.is_approved) {
           router.replace("/main/screens/PendingApprovalScreen");
         } else if (!response.user.is_verified) {
@@ -174,10 +161,6 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
     setIsVisible,
   ]);
 
-  /**
-   * Handle the users logout functionality
-   * Shows confirmation alert before logging out
-   */
   const handleLogout = useCallback(async () => {
     setAlertConfig({
       title: "Logout",
@@ -186,17 +169,11 @@ const AuthContextProvider = ({ children }: { children: React.ReactNode }) => {
       isVisible: true,
       onConfirm: async () => {
         try {
-          // Clear secure storage
           await clearAuthDataFromStorage();
-
-          // Clear Redux state
           dispatch(logout());
-
-          // Navigate to login page
           router.replace("/main/screens/LoginScreen");
         } catch (error) {
           console.error("Error during logout:", error);
-          // Even if storage clearing fails, still logout from Redux and navigate
           dispatch(logout());
           router.replace("/main/screens/LoginScreen");
         }

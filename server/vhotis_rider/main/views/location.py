@@ -20,15 +20,13 @@ class UpdateLocationView(APIView):
     
     def post(self, request):
         """
-        Update rider location and trigger proximity notifications
+        Update rider location and trigger proximity notifications.
+
         POST /api/v1/location/update
-        Body: { 
-            latitude: float, 
-            longitude: float, 
-            order_id: string,
-            accuracy: float (optional),
-            heading: float (optional)
-        }
+        Body: latitude, longitude, order_id. accuracy and heading are accepted
+        and ignored. ``order_id`` is only for the buyer proximity alert.
+        The ops stream still receives a position with no order id.
+        The logistics app does not call this today; the availability heartbeat does.
         """
         try:
             latitude = request.data.get('latitude')
@@ -59,7 +57,8 @@ class UpdateLocationView(APIView):
                 str(rider.id),
                 order_id,
                 float(latitude),
-                float(longitude)
+                float(longitude),
+                name=rider.user.full_name,
             )
             
             if success:

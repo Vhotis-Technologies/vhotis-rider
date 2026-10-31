@@ -146,44 +146,18 @@ class RabbitMQPublisher:
     
     def publish_delivery_confirmation(self, main_app_order_id, delivered_at, proof_of_delivery=None):
         """
-        Publish delivery confirmation to main app
-        
-        Args:
-            main_app_order_id: Order ID from main app
-            delivered_at: Delivery timestamp
-            proof_of_delivery: Proof of delivery data (photo URL, code, etc.)
-            
-        Returns:
-            bool: True if published successfully
+        Publish delivery confirmation to main app on the status queue (same as lifecycle events).
+
+        Uses routing key ``status_update`` → ``rider.orders.status`` on the main consumer.
         """
-        try:
-            self._ensure_connection()
-            channel = self.connection_manager.channel
-            
-            message = {
-                "message_type": "order_delivered",
-                "main_app_order_id": main_app_order_id,
-                "delivered_at": delivered_at,
-                "proof_of_delivery": proof_of_delivery,
-                "timestamp": timezone.now().isoformat()
-            }
-            
-            channel.basic_publish(
-                exchange=EXCHANGES['DIRECT'],
-                routing_key=ROUTING_KEYS['DELIVERY_CONFIRM'],
-                body=json.dumps(message),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,
-                    content_type='application/json'
-                )
-            )
-            
-            logger.info(f"Published delivery confirmation for {main_app_order_id}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"Failed to publish delivery confirmation: {str(e)}")
-            return False
+        message = {
+            "message_type": "order_delivered",
+            "main_app_order_id": str(main_app_order_id),
+            "delivered_at": delivered_at,
+            "proof_of_delivery": proof_of_delivery or {},
+            "timestamp": timezone.now().isoformat(),
+        }
+        return self._publish_status_message(message)
     
     def publish_verification_request(self, message):
         """
@@ -240,34 +214,48 @@ class RabbitMQPublisher:
         }
         return self.publish_verification_request(message)
     
+    def _reset_connection(self):
+        """Force a fresh broker connection (Celery workers must not reuse stale sockets)."""
+        manager = self.connection_manager
+        try:
+            if manager.connection and not manager.connection.is_closed:
+                manager.close()
+        except Exception:
+            pass
+        manager.connection = None
+        manager.channel = None
+
     def _publish_status_message(self, message):
         """Publish a rider lifecycle message to the main app status queue."""
-        try:
-            self._ensure_connection()
-            channel = self.connection_manager.channel
-            channel.basic_publish(
-                exchange=EXCHANGES['DIRECT'],
-                routing_key=ROUTING_KEYS['STATUS_UPDATE'],
-                body=json.dumps(message),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,
-                    content_type='application/json',
-                ),
-            )
-            logger.info(
-                "Published %s for order %s",
-                message.get('message_type'),
-                message.get('main_app_order_id'),
-            )
-            return True
-        except Exception as e:
-            logger.error(
-                "Failed to publish %s for order %s: %s",
-                message.get('message_type'),
-                message.get('main_app_order_id'),
-                str(e),
-            )
-            return False
+        for attempt in range(2):
+            try:
+                self._ensure_connection()
+                channel = self.connection_manager.channel
+                channel.basic_publish(
+                    exchange=EXCHANGES['DIRECT'],
+                    routing_key=ROUTING_KEYS['STATUS_UPDATE'],
+                    body=json.dumps(message),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        content_type='application/json',
+                    ),
+                )
+                logger.info(
+                    "Published %s for order %s",
+                    message.get('message_type'),
+                    message.get('main_app_order_id'),
+                )
+                return True
+            except Exception as e:
+                logger.error(
+                    "Failed to publish %s for order %s (attempt %s): %s",
+                    message.get('message_type'),
+                    message.get('main_app_order_id'),
+                    attempt + 1,
+                    str(e),
+                )
+                self._reset_connection()
+        return False
 
     def publish_rider_assigned(
         self,

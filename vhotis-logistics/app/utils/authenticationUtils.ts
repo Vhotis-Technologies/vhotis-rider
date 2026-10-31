@@ -2,8 +2,7 @@ import * as SecureStore from "expo-secure-store";
 import { UserInterface } from "@/app/interfaces/AuthenticationInterface";
 
 /**
- * Save authentication data to secure storage
- * Used when "Remember Me" is checked to persist user credentials
+ * Save authentication data to secure storage when "Remember Me" is checked.
  */
 export const saveAuthDataToStorage = async (
   user: UserInterface,
@@ -26,7 +25,6 @@ export const saveAuthDataToStorage = async (
         user.has_active_order ? "1" : "0"
       );
     }
-    console.log("Saved auth data to storage successfully");
   } catch (error) {
     console.error("Error saving auth data to storage:", error);
   }
@@ -67,10 +65,6 @@ export const loadRiderAvailabilityFromStorage = async (): Promise<{
   }
 };
 
-/**
- * Clear authentication data from secure storage
- * Used during logout
- */
 export const clearAuthDataFromStorage = async () => {
   try {
     await SecureStore.deleteItemAsync("user");
@@ -79,7 +73,6 @@ export const clearAuthDataFromStorage = async () => {
     await SecureStore.deleteItemAsync("lastSentPushToken");
     await SecureStore.deleteItemAsync("riderOnline");
     await SecureStore.deleteItemAsync("riderHasActiveOrder");
-    console.log("Cleared auth data from storage successfully");
   } catch (error) {
     console.error("Error clearing auth data from storage:", error);
   }

@@ -11,7 +11,8 @@ from django.db.models import Count, Sum, Avg
 from .models import (
     User, Rider, Order, OrderItem, PickupLocation, DeliveryLocation,
     ProofOfDelivery, DeliverySession, Earnings, Transaction, Rating,
-    Notification, Device, Issue, RiderLocation, EmergencyContact
+    Notification, Device, Issue, RiderLocation, EmergencyContact,
+    RiderIncident, RiderPerformanceSnapshot, RiderIncidentEvidence,
 )
 
 # Admin site customization
@@ -629,5 +630,110 @@ class IssueAdmin(admin.ModelAdmin):
         return format_html(
             '<span style="background-color: {}; color: white; padding: 3px 10px; border-radius: 3px;">{}</span>',
             color, obj.get_status_display()
+        )
+    status_badge.short_description = 'Status'
+
+
+# ============================================================================
+# RIDER INCIDENTS ADMIN
+# ============================================================================
+
+class RiderPerformanceSnapshotInline(admin.StackedInline):
+    model = RiderPerformanceSnapshot
+    extra = 0
+    readonly_fields = (
+        'rating', 'total_ratings', 'total_deliveries', 'successful_deliveries',
+        'completion_rate', 'on_time_rate', 'employment_status', 'is_approved',
+        'open_incidents_count', 'incidents_last_30_days', 'captured_at',
+    )
+    fields = (
+        ('rating', 'total_ratings', 'total_deliveries', 'successful_deliveries'),
+        ('completion_rate', 'on_time_rate'),
+        ('employment_status', 'is_approved'),
+        ('open_incidents_count', 'incidents_last_30_days'),
+        'captured_at',
+    )
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class RiderIncidentEvidenceInline(admin.TabularInline):
+    model = RiderIncidentEvidence
+    extra = 0
+    readonly_fields = ('captured_at',)
+    fields = ('evidence_type', 'file_url', 'text_content', 'latitude', 'longitude', 'captured_at')
+
+
+@admin.register(RiderIncident)
+class RiderIncidentAdmin(admin.ModelAdmin):
+    list_display = (
+        'incident_number', 'rider', 'incident_type', 'source_badge',
+        'priority_badge', 'status_badge', 'created_at',
+    )
+    list_filter = ('incident_type', 'status', 'priority', 'source_action', 'created_at')
+    search_fields = (
+        'incident_number', 'rider__user__email', 'subject',
+        'main_app_order_id', 'store_id',
+    )
+    readonly_fields = ('incident_number', 'created_at', 'updated_at', 'resolved_at')
+    date_hierarchy = 'created_at'
+    inlines = [RiderPerformanceSnapshotInline, RiderIncidentEvidenceInline]
+    fieldsets = (
+        ('Incident', {
+            'fields': ('incident_number', 'rider', 'order', 'pickup_location', 'incident_type', 'source_action'),
+        }),
+        ('Details', {
+            'fields': ('subject', 'description', 'priority', 'status'),
+        }),
+        ('Context', {
+            'fields': ('store_id', 'order_item_ids', 'latitude', 'longitude', 'main_app_order_id'),
+            'classes': ('collapse',),
+        }),
+        ('Resolution', {
+            'fields': ('resolution_notes', 'action_taken', 'support_case_id', 'resolved_at'),
+            'classes': ('collapse',),
+        }),
+        ('Timestamps', {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',),
+        }),
+    )
+
+    def source_badge(self, obj):
+        colors = {
+            'report_store_closed': '#8B4513',
+            'report_item_unavailable': '#FF8C00',
+            'manual': '#4169E1',
+        }
+        label = {
+            'report_store_closed': 'Auto: Store',
+            'report_item_unavailable': 'Auto: Item',
+            'manual': 'Manual',
+        }
+        color = colors.get(obj.source_action, 'gray')
+        text = label.get(obj.source_action, obj.source_action)
+        return format_html(
+            '<span style="background:{};color:white;padding:2px 8px;border-radius:3px;font-size:11px">{}</span>',
+            color, text,
+        )
+    source_badge.short_description = 'Source'
+
+    def priority_badge(self, obj):
+        colors = {'low': 'lightgray', 'normal': 'blue', 'high': 'orange', 'urgent': 'red'}
+        color = colors.get(obj.priority, 'gray')
+        return format_html(
+            '<span style="background-color:{};color:white;padding:3px 10px;border-radius:3px">{}</span>',
+            color, obj.get_priority_display().upper(),
+        )
+    priority_badge.short_description = 'Priority'
+
+    def status_badge(self, obj):
+        colors = {'open': 'red', 'under_review': 'darkorange', 'resolved': 'green', 'closed': 'gray'}
+        color = colors.get(obj.status, 'gray')
+        return format_html(
+            '<span style="background-color:{};color:white;padding:3px 10px;border-radius:3px">{}</span>',
+            color, obj.get_status_display(),
         )
     status_badge.short_description = 'Status'

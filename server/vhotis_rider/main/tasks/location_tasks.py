@@ -2,7 +2,7 @@ from celery import shared_task
 from math import radians, sin, cos, sqrt, atan2
 import json
 from django.utils import timezone
-from main.utils.redis_util import connect_to_redis
+from main.utils.redis_util import connect_to_presence_redis, connect_to_redis
 
 
 @shared_task
@@ -165,7 +165,7 @@ def get_riders_near_location(latitude, longitude, radius_meters=5000, redis_clie
         list: List of rider IDs within radius
     """
     try:
-        redis_connection = redis_client or connect_to_redis()
+        redis_connection = redis_client or connect_to_presence_redis()
         if not redis_connection:
             print("Shared Redis client not available for geosearch")
             return []
@@ -278,7 +278,7 @@ def get_available_riders_near_pickup(
     Find online, eligible riders near a pickup location.
     Uses Redis geospatial search first, then falls back to DB coordinates.
     """
-    redis_connection = redis_client or connect_to_redis()
+    redis_connection = redis_client or connect_to_presence_redis()
     nearby_riders = get_riders_near_location(
         latitude=latitude,
         longitude=longitude,
@@ -331,29 +331,22 @@ def get_available_riders_near_pickup(
 
 
 def remove_rider_location(rider_id: str):
-    """
-    Remove rider from geospatial index (when going offline)
-    
-    Args:
-        rider_id: Rider ID
+    """Take a rider off the ops map and the dispatch index when they go offline.
+
+    Delegates to ``record_offline``, which deletes the hash, the geo member,
+    and the online-set id, then appends ``rider.offline`` for the dashboard.
     """
     
     try:
-        redis_client = connect_to_redis()
+        from main.services.presence_stream import record_offline
+
+        # Same Redis database the heartbeat writes (db 8), not the cache.
+        redis_client = connect_to_presence_redis()
         if not redis_client:
             print("Shared Redis client not available to remove rider location")
             return
 
-        redis_client.zrem('rider_locations', f'rider:{rider_id}')
-
-        # Remove order mapping if it exists
-        order_id = redis_client.hget(f'rider:{rider_id}', 'order_id')
-        if order_id:
-            redis_client.delete(f'order:{order_id}:rider')
-
-        redis_client.delete(f'rider:{rider_id}')
-
-        #logger.info(f"Removed location data for rider {rider_id}")
+        record_offline(redis_client, rider_id)
         print(f"Removed location data for rider {rider_id}")
     except Exception as e:
         #logger.error(f"Error removing rider location: {str(e)}")

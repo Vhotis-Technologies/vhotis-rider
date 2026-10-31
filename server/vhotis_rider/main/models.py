@@ -316,6 +316,7 @@ class Rider(models.Model):
             str(self.id),
             float(latitude),
             float(longitude),
+            name=self.user.full_name,
         )
         if registered:
             self.update_location(float(latitude), float(longitude))
@@ -976,3 +977,264 @@ class Issue(models.Model):
     
     def __str__(self):
         return f"Issue #{self.id} - {self.issue_type} - {self.status}"
+
+
+# ============================================================================
+# RIDER INCIDENTS — durable order-linked reports filed by the rider
+# ============================================================================
+
+class RiderIncident(models.Model):
+    """
+    A structured incident report filed by a rider against a specific order.
+    Covers operational events (store closed, item unavailable) as well as
+    manually reported issues (safety, customer behaviour, payment disputes).
+
+    Auto-created when a rider calls report_store_closed / report_item_unavailable.
+    Can also be filed manually from the rider app.
+    """
+
+    INCIDENT_TYPE_CHOICES = [
+        ('store_closed', 'Store Closed at Pickup'),
+        ('item_unavailable', 'Item Unavailable at Store'),
+        ('wrong_address', 'Wrong or Inaccessible Address'),
+        ('customer_unavailable', 'Customer Unavailable at Delivery'),
+        ('customer_behavior', 'Customer Behaviour Issue'),
+        ('vehicle_issue', 'Vehicle / Equipment Issue'),
+        ('safety_concern', 'Safety Concern'),
+        ('delivery_blocked', 'Delivery Blocked or Refused'),
+        ('payment_issue', 'Payment / Earnings Issue'),
+        ('app_issue', 'App or Technical Issue'),
+        ('other', 'Other'),
+    ]
+
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('under_review', 'Under Review'),
+        ('resolved', 'Resolved'),
+        ('closed', 'Closed'),
+    ]
+
+    PRIORITY_CHOICES = [
+        ('low', 'Low'),
+        ('normal', 'Normal'),
+        ('high', 'High'),
+        ('urgent', 'Urgent'),
+    ]
+
+    SOURCE_ACTION_CHOICES = [
+        ('report_store_closed', 'Auto: Store Closed Report'),
+        ('report_item_unavailable', 'Auto: Item Unavailable Report'),
+        ('manual', 'Manually Filed by Rider'),
+    ]
+
+    incident_number = models.CharField(
+        max_length=24,
+        unique=True,
+        db_index=True,
+        blank=True,
+        help_text='Auto-generated: RID-YYYYMMDD-NNNNN',
+    )
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='incidents',
+        null=True,
+        blank=True,
+    )
+    rider = models.ForeignKey(
+        Rider,
+        on_delete=models.CASCADE,
+        related_name='incidents',
+    )
+
+    incident_type = models.CharField(max_length=30, choices=INCIDENT_TYPE_CHOICES, db_index=True)
+    subject = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default='')
+
+    # Pickup/store context (for store_closed / item_unavailable)
+    pickup_location = models.ForeignKey(
+        'PickupLocation',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='incidents',
+    )
+    store_id = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    order_item_ids = models.JSONField(
+        default=list,
+        blank=True,
+        help_text='Item IDs from main app affected by this incident.',
+    )
+
+    # GPS at time of report
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+
+    priority = models.CharField(max_length=10, choices=PRIORITY_CHOICES, default='normal', db_index=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open', db_index=True)
+
+    resolution_notes = models.TextField(blank=True, default='')
+    action_taken = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        help_text='warning | cleared | suspension | no_action',
+    )
+
+    # Cross-system references
+    main_app_order_id = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    support_case_id = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        help_text='Reference once synced to the support management system.',
+    )
+
+    source_action = models.CharField(
+        max_length=30,
+        choices=SOURCE_ACTION_CHOICES,
+        default='manual',
+        help_text='How this incident was created.',
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'rider_incidents'
+        verbose_name = 'Rider Incident'
+        verbose_name_plural = 'Rider Incidents'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['rider', 'status']),
+            models.Index(fields=['rider', '-created_at']),
+            models.Index(fields=['main_app_order_id']),
+            models.Index(fields=['incident_type', 'status']),
+        ]
+
+    def __str__(self):
+        return f"{self.incident_number} — {self.incident_type} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        if not self.incident_number:
+            from datetime import datetime
+            prefix = datetime.now().strftime('%Y%m%d')
+            last = (
+                RiderIncident.objects.filter(incident_number__startswith=f'RID-{prefix}')
+                .order_by('-incident_number')
+                .first()
+            )
+            try:
+                seq = int(last.incident_number.split('-')[-1]) + 1 if last else 1
+            except (AttributeError, ValueError, IndexError):
+                seq = 1
+            self.incident_number = f'RID-{prefix}-{str(seq).zfill(5)}'
+        super().save(*args, **kwargs)
+
+
+class RiderPerformanceSnapshot(models.Model):
+    """
+    Snapshot of rider statistics captured at the moment an incident is filed.
+    Gives support staff an accurate picture of rider state at that time,
+    rather than relying on live stats that have since changed.
+    """
+
+    incident = models.OneToOneField(
+        RiderIncident,
+        on_delete=models.CASCADE,
+        related_name='performance_snapshot',
+    )
+    rider = models.ForeignKey(
+        Rider,
+        on_delete=models.CASCADE,
+        related_name='performance_snapshots',
+    )
+
+    # Frozen from Rider model at capture time
+    rating = models.DecimalField(max_digits=3, decimal_places=2, default=0)
+    total_ratings = models.IntegerField(default=0)
+    total_deliveries = models.IntegerField(default=0)
+    successful_deliveries = models.IntegerField(default=0)
+    completion_rate = models.DecimalField(max_digits=5, decimal_places=2, default=100)
+    on_time_rate = models.DecimalField(max_digits=5, decimal_places=2, default=100)
+    employment_status = models.CharField(max_length=20, default='active')
+    is_approved = models.BooleanField(default=False)
+
+    # Rolling incident history computed at capture time
+    open_incidents_count = models.IntegerField(default=0)
+    incidents_last_30_days = models.IntegerField(default=0)
+
+    captured_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'rider_performance_snapshots'
+        verbose_name = 'Rider Performance Snapshot'
+        verbose_name_plural = 'Rider Performance Snapshots'
+
+    def __str__(self):
+        return f"Snapshot for {self.incident.incident_number}"
+
+    @classmethod
+    def capture(cls, incident, rider):
+        """Create a snapshot from the rider's current live stats."""
+        from django.utils import timezone
+        thirty_days_ago = timezone.now() - timezone.timedelta(days=30)
+        open_count = RiderIncident.objects.filter(
+            rider=rider, status__in=('open', 'under_review')
+        ).count()
+        recent_count = RiderIncident.objects.filter(
+            rider=rider, created_at__gte=thirty_days_ago
+        ).count()
+        return cls.objects.create(
+            incident=incident,
+            rider=rider,
+            rating=rider.rating,
+            total_ratings=rider.total_ratings,
+            total_deliveries=rider.total_deliveries,
+            successful_deliveries=rider.successful_deliveries,
+            completion_rate=rider.completion_rate,
+            on_time_rate=rider.on_time_rate,
+            employment_status=rider.employment_status,
+            is_approved=rider.is_approved,
+            open_incidents_count=open_count,
+            incidents_last_30_days=recent_count,
+        )
+
+
+class RiderIncidentEvidence(models.Model):
+    """
+    Photo or document evidence attached by the rider to an incident.
+    e.g. photo of the closed store, photo of unavailable shelf, etc.
+    """
+
+    EVIDENCE_TYPE_CHOICES = [
+        ('photo', 'Photo'),
+        ('video', 'Video'),
+        ('screenshot', 'App Screenshot'),
+        ('statement', 'Written Statement'),
+        ('other', 'Other'),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    incident = models.ForeignKey(
+        RiderIncident,
+        on_delete=models.CASCADE,
+        related_name='evidence',
+    )
+    evidence_type = models.CharField(max_length=20, choices=EVIDENCE_TYPE_CHOICES, default='photo')
+    file_url = models.URLField(max_length=500, blank=True, default='')
+    text_content = models.TextField(blank=True, default='')
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    captured_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'rider_incident_evidence'
+        verbose_name = 'Rider Incident Evidence'
+        verbose_name_plural = 'Rider Incident Evidence'
+        ordering = ['captured_at']
+
+    def __str__(self):
+        return f"{self.evidence_type} — {self.incident.incident_number}"

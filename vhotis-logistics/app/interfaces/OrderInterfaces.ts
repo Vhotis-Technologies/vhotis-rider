@@ -66,6 +66,7 @@ export interface OrderInterface {
   current_target_location?: PickupLocationInterface | DeliveryLocationInterface;
   photo_required?: boolean;
   delivery_left_at_door?: boolean;
+  code_verification_required?: boolean;
   delivered_to?: DeliveredToOption;
   delivery_notes?: string;
 }

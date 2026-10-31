@@ -9,7 +9,8 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 from django.shortcuts import get_object_or_404
 from main.models import (
-    Order, ProofOfDelivery, Notification, Rider
+    Order, ProofOfDelivery, Notification, Rider,
+    RiderIncident, RiderPerformanceSnapshot,
 )
 from main.signals import (
     verification_code_submitted,
@@ -152,6 +153,9 @@ class OrderView(APIView):
                     'status': frontend_status,
                     'current_stage': current_stage,
                     'is_priority': order.is_priority,
+                    'delivery_left_at_door': order.delivery_left_at_door,
+                    'photo_required': order.photo_required,
+                    'code_verification_required': order.code_verification_required,
                     'created_at': order.created_at.isoformat(),
                     'scheduled_at': order.estimated_delivery_time.isoformat() if order.estimated_delivery_time else None,
                     'delivery_location': {
@@ -419,6 +423,17 @@ class OrderView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
+            if order.delivery_left_at_door or order.photo_required:
+                return Response(
+                    {
+                        'error': (
+                            'This order requires photo proof of delivery, '
+                            'not a verification code.'
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             if order.code_verified_successfully or order.status == 'delivered':
                 return Response({
                     'success': True,
@@ -572,6 +587,21 @@ class OrderView(APIView):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
+            # Persist incident record before firing signal
+            incident = RiderIncident.objects.create(
+                order=order,
+                rider=rider,
+                incident_type='store_closed',
+                subject=f'Store closed — order {order.main_app_order_id or order.id}',
+                description=request.data.get('notes', ''),
+                pickup_location=pickup_location,
+                store_id=str(pickup_location.store_id) if pickup_location else '',
+                main_app_order_id=str(order.main_app_order_id or ''),
+                source_action='report_store_closed',
+                priority='high',
+            )
+            RiderPerformanceSnapshot.capture(incident=incident, rider=rider)
+
             # Send store closed report via signal (handles RabbitMQ publishing)
             store_closed_reported.send(
                 sender=Order,
@@ -582,7 +612,8 @@ class OrderView(APIView):
             
             return Response({
                 'success': True,
-                'message': 'Store closure reported successfully'
+                'message': 'Store closure reported successfully',
+                'incident_number': incident.incident_number,
             }, status=status.HTTP_200_OK)
         
         except Exception as e:
@@ -657,6 +688,26 @@ class OrderView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
+            # Persist incident record before firing signal
+            from main.models import PickupLocation as PL
+            pickup_for_incident = PL.objects.filter(
+                store_id=store_id, order=order
+            ).first()
+            incident = RiderIncident.objects.create(
+                order=order,
+                rider=rider,
+                incident_type='item_unavailable',
+                subject=f'Item(s) unavailable — order {order.main_app_order_id or order.id}',
+                description=request.data.get('notes', ''),
+                pickup_location=pickup_for_incident,
+                store_id=str(store_id),
+                order_item_ids=item_ids,
+                main_app_order_id=str(order.main_app_order_id or ''),
+                source_action='report_item_unavailable',
+                priority='normal',
+            )
+            RiderPerformanceSnapshot.capture(incident=incident, rider=rider)
+
             # Send item unavailable report via signal (handles RabbitMQ publishing)
             item_unavailable_reported.send(
                 sender=Order,
@@ -668,7 +719,8 @@ class OrderView(APIView):
             
             return Response({
                 'success': True,
-                'message': f'{len(item_ids)} item(s) reported as unavailable'
+                'message': f'{len(item_ids)} item(s) reported as unavailable',
+                'incident_number': incident.incident_number,
             }, status=status.HTTP_200_OK)
         
         except Exception as e:
@@ -732,7 +784,11 @@ class OrderView(APIView):
             from main.rabbitmq.publisher import RabbitMQPublisher
             publisher = RabbitMQPublisher()
 
+            from main.utils.image_util import get_full_media_url, resolve_storage_file_url
+
             photo_url = resolve_storage_file_url(request, proof.photo)
+            if not photo_url and proof.photo:
+                photo_url = get_full_media_url(getattr(proof.photo, "name", None))
             published = publisher.publish_delivery_confirmation(
                 main_app_order_id=order.main_app_order_id,
                 delivered_at=timezone.now().isoformat(),

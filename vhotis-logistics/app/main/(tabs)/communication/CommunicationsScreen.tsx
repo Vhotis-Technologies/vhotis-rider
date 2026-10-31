@@ -1,15 +1,16 @@
+import React, { useCallback, useMemo, useState } from "react";
 import {
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
   ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
 } from "react-native";
-import React from "react";
-import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
-import StyledText from "@/app/components/helpers/others/StyledText";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { FlatList } from "react-native-gesture-handler";
+import StyledText from "@/app/components/helpers/others/StyledText";
 import {
   NotificationInterface,
   ChatInterface,
@@ -20,228 +21,364 @@ import { useThemeColor } from "@/hooks/useThemeColor";
 import { useCommunications } from "@/app/hook/useCommunications";
 import { formatRelativeTime } from "@/app/utils/formatters";
 
+type InboxTab = "notifications" | "support";
+
 const CommunicationsScreen = () => {
   const backgroundColor = useThemeColor({}, "background");
-  const iconColor = useThemeColor({}, "icons");
+  const cardColor = useThemeColor({}, "cards");
   const textColor = useThemeColor({}, "text");
+  const tintColor = useThemeColor({}, "tint");
+  const mutedColor = useThemeColor({}, "icons");
+  const buttonColor = useThemeColor({}, "buttons");
+  const borderColor = useThemeColor({}, "borders");
 
   const {
     notifications,
     chats,
     notificationsLoading,
     chatsLoading,
-    loading,
     handleMarkAsRead,
     handleDeleteNotification,
+    refetchNotifications,
+    refetchChats,
   } = useCommunications();
 
-  const [context, setContext] = React.useState<"notifications" | "support">(
-    "notifications"
+  const [activeTab, setActiveTab] = useState<InboxTab>("notifications");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const isLoading =
+    activeTab === "notifications" ? notificationsLoading : chatsLoading;
+
+  const listData = useMemo(
+    () => (activeTab === "notifications" ? notifications : chats),
+    [activeTab, notifications, chats],
   );
 
-  /** Render the notification component by passing using the item prop
-   * @param {Object} item - The notification item to render.
-   */
+  const heroCopy = useMemo(() => {
+    if (activeTab === "notifications") {
+      const count = notifications.length;
+      return {
+        title: count > 0 ? `${count} update${count === 1 ? "" : "s"}` : "All caught up",
+        subtitle:
+          count > 0
+            ? "Delivery alerts and account messages"
+            : "New alerts will appear here when something needs your attention",
+      };
+    }
+
+    const activeChats = chats.filter((chat) => chat.status === "active").length;
+    return {
+      title:
+        activeChats > 0
+          ? `${activeChats} active chat${activeChats === 1 ? "" : "s"}`
+          : chats.length > 0
+            ? `${chats.length} support chat${chats.length === 1 ? "" : "s"}`
+            : "No support chats",
+      subtitle:
+        activeChats > 0
+          ? "Continue conversations with the support team"
+          : "Start a chat from Help if you need assistance on the road",
+    };
+  }, [activeTab, notifications.length, chats]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (activeTab === "notifications") {
+        await refetchNotifications();
+      } else {
+        await refetchChats();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeTab, refetchNotifications, refetchChats]);
+
   const renderItem = ({
     item,
   }: {
     item: NotificationInterface | ChatInterface;
   }) => {
+    if (activeTab === "notifications") {
+      const notification = item as NotificationInterface;
+      return (
+        <NotificationComponent
+          notification={{
+            ...notification,
+            date: formatRelativeTime(notification.date),
+          }}
+          onPress={handleMarkAsRead}
+          onLongPress={handleDeleteNotification}
+        />
+      );
+    }
+
     return (
-      <View style={styles.item}>
-        {context === "notifications" ? (
-          <NotificationComponent
-            notification={{
-              ...(item as NotificationInterface),
-              date: formatRelativeTime((item as NotificationInterface).date),
-            }}
-            onPress={handleMarkAsRead}
-            onLongPress={handleDeleteNotification}
-          />
-        ) : (
-          <ChatComponent
-            chat={item as ChatInterface}
-            onPress={() => {}}
-            onLongPress={() => {}}
-          />
-        )}
-      </View>
+      <ChatComponent
+        chat={item as ChatInterface}
+        onPress={() => {}}
+        onLongPress={() => {}}
+      />
     );
   };
 
-  // Get the data based on the current context
-  const getData = () => {
-    return context === "notifications" ? notifications : chats;
+  const renderSegment = (tab: InboxTab, label: string, count: number) => {
+    const selected = activeTab === tab;
+    return (
+      <Pressable
+        onPress={() => setActiveTab(tab)}
+        style={({ pressed }) => [
+          styles.segment,
+          {
+            backgroundColor: selected ? buttonColor : cardColor,
+            borderColor: selected ? buttonColor : borderColor,
+            opacity: pressed ? 0.9 : 1,
+          },
+        ]}
+        accessibilityRole="tab"
+        accessibilityState={{ selected }}
+      >
+        <StyledText
+          variant="labelLarge"
+          style={{
+            color: selected ? "#FFFFFF" : textColor,
+            fontWeight: "600",
+          }}
+        >
+          {label}
+        </StyledText>
+        {count > 0 ? (
+          <View
+            style={[
+              styles.countBadge,
+              {
+                backgroundColor: selected ? "rgba(255,255,255,0.22)" : `${buttonColor}18`,
+              },
+            ]}
+          >
+            <StyledText
+              variant="labelSmall"
+              style={{
+                color: selected ? "#FFFFFF" : buttonColor,
+                fontWeight: "700",
+              }}
+            >
+              {count}
+            </StyledText>
+          </View>
+        ) : null}
+      </Pressable>
+    );
   };
 
-  // Get loading state based on context
-  const isLoading =
-    context === "notifications" ? notificationsLoading : chatsLoading;
+  const renderHero = () => (
+    <LinearGradient
+      colors={[`${buttonColor}CC`, `${buttonColor}55`]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={styles.hero}
+    >
+      <View style={[styles.heroIcon, { backgroundColor: cardColor }]}>
+        <MaterialCommunityIcons
+          name={activeTab === "notifications" ? "bell-ring-outline" : "message-text-outline"}
+          size={30}
+          color={buttonColor}
+        />
+      </View>
+      <StyledText variant="headlineSmall" style={styles.heroTitle}>
+        {heroCopy.title}
+      </StyledText>
+      <StyledText variant="bodySmall" style={styles.heroHint}>
+        {heroCopy.subtitle}
+      </StyledText>
+    </LinearGradient>
+  );
 
-  // Empty state component
-  const EmptyState = () => (
-    <View style={[styles.emptyContainer, { backgroundColor }]}>
-      <Ionicons
-        name={
-          context === "notifications"
-            ? "notifications-outline"
-            : "chatbubbles-outline"
-        }
-        size={64}
-        color={iconColor}
-        style={styles.emptyIcon}
-      />
-      <StyledText
-        variant="titleLarge"
-        style={[styles.emptyTitle, { color: textColor }]}
+  const renderEmpty = () => (
+    <View style={styles.emptyState}>
+      <View
+        style={[
+          styles.emptyIconWrap,
+          { backgroundColor: `${buttonColor}14`, borderColor: `${buttonColor}30` },
+        ]}
       >
-        {context === "notifications" ? "No Notifications" : "No Support Chats"}
+        <MaterialCommunityIcons
+          name={
+            activeTab === "notifications"
+              ? "bell-off-outline"
+              : "message-off-outline"
+          }
+          size={40}
+          color={buttonColor}
+        />
+      </View>
+      <StyledText
+        variant="titleSmall"
+        style={{ color: textColor, marginTop: 16, textAlign: "center" }}
+      >
+        {activeTab === "notifications"
+          ? "No notifications yet"
+          : "No support chats yet"}
       </StyledText>
       <StyledText
-        variant="bodyMedium"
-        style={[styles.emptyMessage, { color: textColor }]}
+        variant="bodySmall"
+        style={{
+          color: mutedColor,
+          marginTop: 8,
+          textAlign: "center",
+          lineHeight: 20,
+          paddingHorizontal: 24,
+        }}
       >
-        {context === "notifications"
-          ? "You have no notifications at the moment. Check back later for updates."
-          : "You have no active support chats. Start a conversation if you need help."}
+        {activeTab === "notifications"
+          ? "Order updates, payouts, and account notices will show up here."
+          : "When you contact support, your conversations will appear in this tab."}
       </StyledText>
+      {activeTab === "notifications" ? (
+        <StyledText
+          variant="labelSmall"
+          style={{ color: mutedColor, marginTop: 14, textAlign: "center" }}
+        >
+          Long press a notification to delete it
+        </StyledText>
+      ) : null}
     </View>
   );
 
-  // Loading state
-  if (isLoading) {
+  if (isLoading && listData.length === 0) {
     return (
-      <View
-        style={[
-          styles.maincontainer,
-          { backgroundColor, justifyContent: "center", alignItems: "center" },
-        ]}
-      >
-        <ActivityIndicator size="large" color="#4285F4" />
-      </View>
+      <SafeAreaView style={[styles.container, { backgroundColor }]} edges={["top"]}>
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={buttonColor} />
+        </View>
+      </SafeAreaView>
     );
   }
 
   return (
-    <View style={[styles.maincontainer, { backgroundColor }]}>
-      {/* Display the back button and the archive box button */}
-      <View style={styles.headersection}>
-        {router.canGoBack() && (
-          <TouchableOpacity onPress={() => router.back()}>
-            <Ionicons name="close" size={24} color={iconColor} />
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity onPress={() => router.back()}>
-          <Ionicons name="archive" size={24} color={iconColor} />
-        </TouchableOpacity>
+    <SafeAreaView style={[styles.container, { backgroundColor }]} edges={["top"]}>
+      <View style={styles.headerCopy}>
+        <StyledText variant="titleMedium" style={{ color: textColor, fontWeight: "700" }}>
+          Inbox
+        </StyledText>
+        <StyledText variant="bodySmall" style={{ color: mutedColor, marginTop: 4 }}>
+          Notifications and support in one place
+        </StyledText>
       </View>
 
-      {/* Display the main content which will be in two parts split between the notifications and the support sections */}
-      <View style={styles.mainsection}>
-        <StyledText children="Inbox" variant="displaySmall" />
-        {/* Display the toggle buttons */}
-        <View style={styles.togglebuttonsection}>
-          <TouchableOpacity
-            onPress={() => setContext("notifications")}
-            style={[
-              styles.togglebutton,
-              context === "notifications" && styles.togglebuttonactive,
-              { borderBottomColor: iconColor },
-            ]}
-          >
-            <StyledText children="Notifications" variant="titleMedium" />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setContext("support")}
-            style={[
-              styles.togglebutton,
-              context === "support" && styles.togglebuttonactive,
-              { borderBottomColor: iconColor },
-            ]}
-          >
-            <StyledText children="Support" variant="titleMedium" />
-          </TouchableOpacity>
-        </View>
-
-        {/* Display the section */}
-        <FlatList
-          data={getData()}
-          renderItem={renderItem}
-          keyExtractor={(item) => item.id}
-          ListEmptyComponent={<EmptyState />}
-          contentContainerStyle={
-            getData().length === 0 ? styles.emptyListContainer : undefined
-          }
-        />
+      <View style={styles.segmentRow}>
+        {renderSegment("notifications", "Notifications", notifications.length)}
+        {renderSegment("support", "Support", chats.length)}
       </View>
-    </View>
+
+      <FlatList
+        data={listData}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderHero}
+        ListEmptyComponent={renderEmpty}
+        contentContainerStyle={
+          listData.length === 0 ? styles.emptyContent : styles.listContent
+        }
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={buttonColor}
+          />
+        }
+      />
+    </SafeAreaView>
   );
 };
 
 export default CommunicationsScreen;
 
 const styles = StyleSheet.create({
-  maincontainer: {
+  container: {
     flex: 1,
-    padding: 5,
   },
-  headersection: {
+  headerCopy: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  segmentRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  mainsection: {
-    flex: 1,
-    padding: 5,
-  },
-  togglebuttonsection: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
     gap: 10,
-    marginVertical: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  togglebutton: {
-    paddingBottom: 5,
+  segment: {
     flex: 1,
+    flexDirection: "row",
     alignItems: "center",
-    borderBottomWidth: 1,
-  },
-  togglebuttonactive: {
-    borderBottomWidth: 2,
-    borderBottomColor: "#000",
-  },
-  togglebuttoninactive: {
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-  },
-  item: {
-    padding: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E0E0E0",
-  },
-  emptyContainer: {
-    flex: 1,
     justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  countBadge: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: "center",
-    padding: 20,
+    justifyContent: "center",
+    paddingHorizontal: 6,
   },
-  emptyIcon: {
-    marginBottom: 16,
-    opacity: 0.5,
+  hero: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 16,
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    alignItems: "center",
   },
-  emptyTitle: {
+  heroIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  heroTitle: {
+    color: "#FFFFFF",
     textAlign: "center",
-    marginBottom: 10,
+    fontWeight: "700",
   },
-  emptyMessage: {
+  heroHint: {
+    color: "rgba(255,255,255,0.88)",
+    marginTop: 6,
     textAlign: "center",
-    opacity: 0.7,
+    lineHeight: 20,
+    paddingHorizontal: 8,
   },
-  emptyListContainer: {
+  listContent: {
+    paddingBottom: 24,
+  },
+  emptyContent: {
     flexGrow: 1,
+  },
+  emptyState: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 40,
+  },
+  emptyIconWrap: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+  },
+  centered: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

@@ -7,6 +7,7 @@ from main.views.location import UpdateLocationView
 from main.views.availability import RiderAvailabilityView, AvailabilityLocationView
 from main.views.earnings import EarningsView
 from main.views.communications import ChatsView, NotificationsView
+from main.views.incidents import RiderIncidentView
 from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
@@ -24,4 +25,6 @@ urlpatterns = [
     path('location/update/', UpdateLocationView.as_view(), name='location-update'),
     path('location/availability/', AvailabilityLocationView.as_view(), name='location-availability'),
     path('rider/availability/', RiderAvailabilityView.as_view(), name='rider-availability'),
-] 
+
+    path('incidents/<str:action>/', RiderIncidentView.as_view(), name='rider_incidents'),
+]

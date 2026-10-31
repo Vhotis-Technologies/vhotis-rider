@@ -10,6 +10,7 @@ import DeliveryCodeModal from "@/app/components/orders/DeliveryCodeModal";
 import DeliveryProofModal from "@/app/components/orders/DeliveryProofModal";
 import StyledText from "@/app/components/helpers/others/StyledText";
 import { useAppSelector } from "@/app/store/store";
+import { requiresPhotoProof } from "@/app/utils/deliveryProof";
 
 export default function ActiveDeliveryScreen() {
   const isOnline = useAppSelector((s) => s.auth.status === "online");
@@ -124,7 +125,7 @@ export default function ActiveDeliveryScreen() {
       return;
     }
     hasOpenedResumeModalRef.current = true;
-    if (activeOrder.delivery_left_at_door || activeOrder.photo_required) {
+    if (requiresPhotoProof(activeOrder)) {
       setShowProofModal(true);
     } else {
       setShowCodeModal(true);
@@ -137,7 +138,7 @@ export default function ActiveDeliveryScreen() {
     try {
       const result = await delivery.handlePrimaryAction();
       if (result.openComplete) {
-        if (activeOrder.delivery_left_at_door || activeOrder.photo_required) {
+        if (requiresPhotoProof(activeOrder)) {
           setShowProofModal(true);
         } else {
           setShowCodeModal(true);

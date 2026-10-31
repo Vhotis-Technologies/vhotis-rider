@@ -123,6 +123,10 @@ const authSlice = createSlice({
       }
     },
 
+    setIsAuthenticated: (state, action: PayloadAction<boolean>) => {
+      state.isAuthenticated = action.payload;
+    },
+
     logout: (state) => {
       state.user = null;
       state.isAuthenticated = false;
@@ -160,6 +164,7 @@ export const {
   refreshTokenSuccess,
   setRiderOnlineStatus,
   setRiderAvailabilityState,
+  setIsAuthenticated,
 } = authSlice.actions;
 
 export default authSlice.reducer;

@@ -14,12 +14,17 @@ IS_STAGING = VHOTIS_ENV == 'staging' or os.getenv('IS_STAGING') == 'True'
 REDIS_HOST = os.getenv('REDIS_HOST', 'staging_shared_redis' if IS_STAGING else 'shared_redis')
 RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', 'staging_rabbitmq' if IS_STAGING else 'rabbitmq')
 
+# Channels group membership must not share a Redis DB with the cache.
+# Taken indexes: main 0/2/4/6, support 1/3/5/7, rider presence 8.
+# Rider cache and Celery results stay on 0 (key prefix vhotis_rider).
+REDIS_DB_CHANNELS = 9
+
 BASE_URL = os.getenv('BASE_URL')
-ALLOWED_ORIGINS = [BASE_URL, 'https://035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']
-CSRF_TRUSTED_ORIGINS = [BASE_URL, 'https://035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']
+ALLOWED_ORIGINS = [BASE_URL, 'https://60bb-51-37-143-144.ngrok-free.app']
+CSRF_TRUSTED_ORIGINS = [BASE_URL, 'https://60bb-51-37-143-144.ngrok-free.app']
 DEBUG = os.getenv('DEBUG') == 'True'
-ALLOWED_HOSTS = [os.getenv('ALLOWED_HOSTS'),'035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']  
-CORS_ALLOW_ORIGINS = [BASE_URL, 'https://035c-2a02-8084-c81-a480-cd4f-82db-3b0e-94c4.ngrok-free.app']
+ALLOWED_HOSTS = [os.getenv('ALLOWED_HOSTS'),'60bb-51-37-143-144.ngrok-free.app']  
+CORS_ALLOW_ORIGINS = [BASE_URL, 'https://60bb-51-37-143-144.ngrok-free.app']
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -69,6 +74,8 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'vhotis_rider.wsgi.application'
+# With channels installed, runserver serves this ASGI app (HTTP and WebSocket).
+ASGI_APPLICATION = 'vhotis_rider.asgi.application'
 
 
 # Database
@@ -116,12 +123,12 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Chennel layer
+# Channels group/channel bookkeeping. Own DB so a cache flush cannot drop it.
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [{"host": REDIS_HOST, "port": 6379, "db": 0}],
+            "hosts": [{"host": REDIS_HOST, "port": 6379, "db": REDIS_DB_CHANNELS}],
         },
     },
 }
@@ -269,6 +276,14 @@ RABBITMQ_ROUTING_KEYS = {
 }
 
 REDIS_URL = os.getenv('REDIS_URL', f'redis://{REDIS_HOST}:6379/0')
+
+# Live rider positions shared with Vhotis Ops. Database 8 sits outside the
+# cache indexes (main 0/2/4/6, support 1/3/5/7, rider channels 9) so a cache
+# flush does not drop the fleet. The support service reads this same URL.
+PRESENCE_REDIS_URL = os.getenv(
+    'PRESENCE_REDIS_URL',
+    f'redis://{REDIS_HOST}:6379/8',
+)
 
 # Staging and production: Google Cloud Storage (same env pattern as main app).
 if IS_STAGING:
